@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+# Stop the daemon before removal (it tears the wt0 interface, routes and DNS
+# settings down on shutdown). Upgrades restart it from postinst instead.
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop 'netbird.service' >/dev/null || true
+fi
+
+exit 0

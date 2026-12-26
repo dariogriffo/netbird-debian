@@ -1,0 +1,71 @@
+#!/usr/bin/make -f
+# Repackage upstream's static release build for the host architecture.
+# Nothing is compiled: the binary comes from netbird_<ver>_linux_<arch>.tar.gz
+# of the release named in debian/changelog. Upstream ships no completion
+# files, so they are generated with `netbird completion <shell>` from the
+# build architecture's binary (the host one may not run here when
+# cross-building). The systemd unit and the maintainer scripts are the same
+# files the binary packages use (build_src.sh copies them from output/).
+
+include /usr/share/dpkg/architecture.mk
+
+NETBIRD_VERSION := $(shell dpkg-parsechangelog -S Version | sed 's/[-~].*//')
+
+UP_amd64 := amd64
+UP_arm64 := arm64
+UP_i386  := 386
+UP_armhf := armv6
+UP_HOST  := $(UP_$(DEB_HOST_ARCH))
+UP_BUILD := $(UP_$(DEB_BUILD_ARCH))
+URL      := https://github.com/netbirdio/netbird/releases/download/v$(NETBIRD_VERSION)
+PKG      := debian/netbird
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	@if [ -z "$(UP_HOST)" ]; then \
+		echo "Unsupported architecture $(DEB_HOST_ARCH): netbird-debian ships amd64, arm64, i386 and armhf" >&2; \
+		exit 1; \
+	fi
+	@if [ -z "$(UP_BUILD)" ]; then \
+		echo "Can't generate completions on build architecture $(DEB_BUILD_ARCH)" >&2; \
+		exit 1; \
+	fi
+	mkdir -p netbird-linux-host netbird-linux-build completions
+	wget -q "$(URL)/netbird_$(NETBIRD_VERSION)_linux_$(UP_HOST).tar.gz" -O netbird-linux-host.tar.gz
+	tar -xzf netbird-linux-host.tar.gz -C netbird-linux-host
+	test -f netbird-linux-host/netbird || { echo "Unexpected tarball layout: netbird not found" >&2; exit 1; }
+	wget -q "$(URL)/netbird_$(NETBIRD_VERSION)_linux_$(UP_BUILD).tar.gz" -O netbird-linux-build.tar.gz
+	tar -xzf netbird-linux-build.tar.gz -C netbird-linux-build
+	netbird-linux-build/netbird completion bash </dev/null > completions/netbird
+	netbird-linux-build/netbird completion fish </dev/null > completions/netbird.fish
+	netbird-linux-build/netbird completion zsh </dev/null > completions/_netbird
+	grep -q '^#compdef netbird' completions/_netbird
+
+override_dh_auto_install:
+	install -D -m 755 netbird-linux-host/netbird $(PKG)/usr/bin/netbird
+	install -D -m 644 debian/netbird.service $(PKG)/usr/lib/systemd/system/netbird.service
+	install -D -m 644 completions/netbird $(PKG)/usr/share/bash-completion/completions/netbird
+	install -D -m 644 completions/netbird.fish $(PKG)/usr/share/fish/vendor_completions.d/netbird.fish
+	install -D -m 644 completions/_netbird $(PKG)/usr/share/zsh/vendor-completions/_netbird
+
+override_dh_auto_test:
+
+# The unit is installed above and enabled/started by the hand-written
+# maintainer scripts, identical to the binary packages', so debhelper must not
+# add its own systemd handling.
+override_dh_installsystemd:
+
+# Upstream's static Go build is shipped as-is (stripped already; dh_dwz
+# aborts on Go binaries, trap 2). No shared libraries, so no shlibs Depends.
+override_dh_strip:
+
+override_dh_dwz:
+
+override_dh_shlibdeps:
+
+override_dh_auto_clean:
+	rm -rf netbird-linux-host netbird-linux-build completions netbird-linux-host.tar.gz netbird-linux-build.tar.gz

@@ -1,0 +1,28 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ]; then
+    # Files the daemon writes outside its own directories. It removes most of
+    # them on shutdown; this covers a crash mid-write and the routing table
+    # name, which stays while it runs (the same cleanup as upstream's package).
+    rm -f /etc/ssh/ssh_config.d/99-netbird.conf /etc/ssh/ssh_config.d/99-netbird.conf.tmp
+    rm -f /etc/ssh/ssh_config.d/99-netbird.conf.*.tmp
+    rm -f /etc/iproute2/rt_tables.d/netbird.conf
+    if [ -f /etc/iproute2/rt_tables ]; then
+        sed -i '/^7120[[:space:]]\{1,\}netbird[[:space:]]*$/d' /etc/iproute2/rt_tables || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+    fi
+fi
+
+if [ "$1" = "purge" ]; then
+    if [ -x /usr/bin/deb-systemd-helper ]; then
+        deb-systemd-helper purge 'netbird.service' >/dev/null || true
+    fi
+    # Peer keys, profiles and logs. `remove` keeps them so a reinstall
+    # reconnects as the same peer.
+    rm -rf /var/lib/netbird /var/log/netbird /etc/netbird
+fi
+
+exit 0

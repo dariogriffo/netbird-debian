@@ -1,0 +1,45 @@
+#!/bin/sh
+set -e
+
+# The routing table name drop-in lives in a directory stock iproute2 may not
+# ship; the daemon writes its own file there (as upstream's package does).
+if [ "$1" = "configure" ]; then
+    mkdir -p /etc/iproute2/rt_tables.d || true
+    # The unit sends stdout/stderr to files in /var/log/netbird, and systemd
+    # opens those before it would create LogsDirectory= (status 209/STDOUT),
+    # so the directory must exist first, as `netbird service install` does.
+    mkdir -p /var/log/netbird /var/lib/netbird
+    # May hold a PKCS#11 token PIN (NB_TPM_PIN); keep it private on upgrades too.
+    if [ -f /etc/sysconfig/netbird ]; then
+        chmod 0600 /etc/sysconfig/netbird
+    fi
+fi
+
+# Enable the daemon on first install and keep the admin's choice on upgrades
+# (the dh_installsystemd snippet).
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+    if [ -x /usr/bin/deb-systemd-helper ]; then
+        deb-systemd-helper unmask 'netbird.service' >/dev/null || true
+        if deb-systemd-helper --quiet was-enabled 'netbird.service'; then
+            deb-systemd-helper enable 'netbird.service' >/dev/null || true
+        else
+            deb-systemd-helper update-state 'netbird.service' >/dev/null || true
+        fi
+    fi
+fi
+
+# Start it now, or restart it on upgrade, when systemd is running. The daemon
+# idles until `netbird up`, and reconnects on its own if it was logged in.
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+        if [ -n "$2" ]; then
+            action=restart
+        else
+            action=start
+        fi
+        deb-systemd-invoke $action 'netbird.service' >/dev/null || true
+    fi
+fi
+
+exit 0

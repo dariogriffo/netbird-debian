@@ -1,0 +1,11 @@
+netbird (FULL_VERSION) stable; urgency=low
+
+  ## 0.86.0 (2026-12-24)
+
+  - Exit nodes as their own resource, controlled by access policies.
+  - Zero-touch enrollment with an MDM setup key (Windows, macOS).
+  - SELinux policy for the client daemon (RPM only), rate limiting for
+    the reverse proxy, and fixes.
+
+  The complete upstream changelog lives at
+  https://github.com/netbirdio/netbird/releases

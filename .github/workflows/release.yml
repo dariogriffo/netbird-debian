@@ -1,0 +1,158 @@
+name: Build netbird for Debian and Ubuntu
+
+on:
+  workflow_dispatch:
+    inputs:
+      netbird_version:
+        description: The netbird version to package (e.g. 0.86.0).
+        type: string
+        required: true
+      build_version:
+        description: The build (packaging) version.
+        type: string
+        required: true
+      architecture:
+        description: Architecture to build (amd64, arm64, i386, armhf, or 'all')
+        type: choice
+        default: 'all'
+        options:
+          - 'all'
+          - 'amd64'
+          - 'arm64'
+          - 'i386'
+          - 'armhf'
+
+permissions:
+  contents: write
+
+jobs:
+  build-netbird:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout netbird-debian
+        uses: actions/checkout@v4
+
+      - name: Validate upstream license permits paid distribution
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./validate_license.sh ${{ inputs.netbird_version }}
+
+      - name: Build netbird
+        run: ./build_debian.sh ${{ inputs.netbird_version }} ${{ inputs.build_version }} ${{ inputs.architecture }}
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact
+          path: netbird_*.deb
+
+  # Install and run every package on the oldest and newest suites before
+  # anything is released: arm64 and armhf under emulation, i386 as a foreign
+  # architecture in an amd64 container (the binary is static). Containers
+  # have no systemd, so postinst only enables the unit; the test starts the
+  # daemon by hand and expects it to answer `netbird status` with NeedsLogin,
+  # then checks remove and purge.
+  smoke:
+    name: Smoke test (${{ matrix.arch }}, ${{ matrix.image }})
+    needs: build-netbird
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.architecture == 'all' && '["amd64","arm64","i386","armhf"]' || format('["{0}"]', inputs.architecture)) }}
+        image: ['ubuntu:jammy', 'debian:bookworm', 'ubuntu:resolute', 'debian:sid']
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          name: artifact
+          path: debs
+
+      - name: Set up QEMU
+        if: matrix.arch == 'arm64' || matrix.arch == 'armhf'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Install and run
+        run: |
+          case "${{ matrix.arch }}" in
+            arm64) platform=linux/arm64 ;;
+            armhf) platform=linux/arm/v7 ;;
+            *) platform=linux/amd64 ;;
+          esac
+          timeout 900 docker run --rm --platform "$platform" -v "$PWD/debs:/debs:ro" ${{ matrix.image }} bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            [ "${{ matrix.arch }}" = i386 ] && dpkg --add-architecture i386
+            apt-get update -qq
+            apt-get install -y -qq /debs/netbird_*_${{ matrix.arch }}.deb >/dev/null
+            [ "$(dpkg-query -W -f "\${Architecture}" netbird)" = "${{ matrix.arch }}" ]
+            netbird version </dev/null | grep -qx "${{ inputs.netbird_version }}"
+            test -f /usr/lib/systemd/system/netbird.service
+            test -L /etc/systemd/system/multi-user.target.wants/netbird.service
+            test -f /usr/share/bash-completion/completions/netbird
+            (netbird service run --log-file console </dev/null >/tmp/daemon.log 2>&1 &)
+            for i in $(seq 60); do
+              if netbird status </dev/null >/tmp/status 2>&1 && grep -q "Daemon status: NeedsLogin" /tmp/status; then break; fi
+              sleep 1
+            done
+            if ! grep -q "Daemon status: NeedsLogin" /tmp/status; then cat /tmp/status /tmp/daemon.log; exit 1; fi
+            test -f /var/lib/netbird/default.json
+            pkill -f "netbird service run" || true
+            apt-get remove -y -qq netbird >/dev/null
+            test ! -e /usr/bin/netbird
+            test -d /var/lib/netbird
+            apt-get purge -y -qq netbird >/dev/null
+            test ! -e /var/lib/netbird
+            test ! -e /etc/systemd/system/multi-user.target.wants/netbird.service
+            echo "ok on $(. /etc/os-release; echo $PRETTY_NAME) ${{ matrix.arch }}"'
+
+  build-src:
+    name: Build Source Packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout netbird-debian
+        uses: actions/checkout@v4
+
+      - name: Install dpkg-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev devscripts wget ca-certificates
+
+      - name: Build source packages
+        run: ./build_src.sh ${{ inputs.netbird_version }} ${{ inputs.build_version }}
+
+      - name: Upload Source Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-artifact
+          path: |
+            netbird_*.dsc
+            netbird_*.orig.tar.gz
+            netbird_*.debian.tar.xz
+
+  release-netbird:
+    name: Release netbird for Debian and Ubuntu
+    if: ${{ !cancelled() && !failure() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    needs: [build-netbird, smoke, build-src]
+    steps:
+      - name: Download binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: artifact
+
+      - name: Download source artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: source-artifact
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          files: |
+            netbird_*.deb
+            netbird_*.dsc
+            netbird_*.orig.tar.gz
+            netbird_*.debian.tar.xz
+          name: ${{ inputs.netbird_version }}+${{ inputs.build_version }}
+          tag_name: ${{ inputs.netbird_version }}+${{ inputs.build_version }}
+          fail_on_unmatched_files: true

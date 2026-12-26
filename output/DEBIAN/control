@@ -1,0 +1,25 @@
+Package: netbird
+Version: netbird_VERSION-BUILD_VERSION~griffo
+Architecture: SUPPORTED_ARCHITECTURES
+Maintainer: Dario Griffo <dariogriffo@gmail.com>
+Section: net
+Priority: optional
+Homepage: https://netbird.io
+Depends: ca-certificates, init-system-helpers (>= 1.54~)
+Suggests: openssh-client
+Description: WireGuard-based zero trust mesh network client
+ NetBird connects your machines into one private network over peer-to-peer
+ WireGuard tunnels, with NAT traversal, relays when a direct path is
+ impossible, and access policies, routes to whole networks, private DNS
+ and SSH between peers managed centrally, on netbird.io's cloud or a
+ self-hosted management server.
+ .
+ This is the client: the netbird command and its daemon. The package
+ installs a systemd unit (netbird.service, the same one `netbird service
+ install` creates), enables and starts it; then `sudo netbird up` logs
+ in (SSO in the browser, or --setup-key for headless machines) and
+ `netbird status` shows the peers. It uses kernel WireGuard and nftables
+ when available and falls back to userspace otherwise.
+ .
+ Static binary. Shell completions for bash, fish and zsh are included.
+ The desktop tray app (netbird-ui) is not part of this package.
