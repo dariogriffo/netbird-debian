@@ -80,7 +80,12 @@ jobs:
             armhf) platform=linux/arm/v7 ;;
             *) platform=linux/amd64 ;;
           esac
-          timeout 900 docker run --rm --platform "$platform" -v "$PWD/debs:/debs:ro" ${{ matrix.image }} bash -euc '
+          # The runner's Docker seccomp profile refuses 32-bit x86 socket
+          # calls (ENOSYS), so the i386 daemon can't open its unix socket
+          # there; real i386 systems and i386 binaries on amd64 kernels can.
+          opts=""
+          [ "${{ matrix.arch }}" = i386 ] && opts="--security-opt seccomp=unconfined"
+          timeout 900 docker run --rm $opts --platform "$platform" -v "$PWD/debs:/debs:ro" ${{ matrix.image }} bash -euc '
             export DEBIAN_FRONTEND=noninteractive
             [ "${{ matrix.arch }}" = i386 ] && dpkg --add-architecture i386
             apt-get update -qq
@@ -92,7 +97,7 @@ jobs:
             test -f /usr/share/bash-completion/completions/netbird
             (netbird service run --log-file console </dev/null >/tmp/daemon.log 2>&1 &)
             for i in $(seq 60); do
-              if netbird status </dev/null >/tmp/status 2>&1 && grep -q "Daemon status: NeedsLogin" /tmp/status; then break; fi
+              if timeout 10 netbird status </dev/null >/tmp/status 2>&1 && grep -q "Daemon status: NeedsLogin" /tmp/status; then break; fi
               sleep 1
             done
             if ! grep -q "Daemon status: NeedsLogin" /tmp/status; then cat /tmp/status /tmp/daemon.log; exit 1; fi
